@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pytest:*)",
+      "Bash(python tools/render_sql.py:*)",
+      "Bash(python tools/build_notebooks.py:*)",
+      "Bash(ruff check:*)",
+      "Bash(databricks bundle validate:*)",
+      "Bash(git diff:*)",
+      "Bash(git status:*)",
+      "Bash(python tools/render_docs.py:*)"
+    ],
+    "deny": [
+      "Bash(databricks bundle deploy -t prod:*)",
+      "Bash(databricks bundle destroy:*)",
+      "Read(./.env)",
+      "Read(./**/*.pem)",
+      "Bash(aws s3 rm:*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in */src/erp_lakehouse/*) cd \"$CLAUDE_PROJECT_DIR\" && python tools/render_sql.py >/dev/null && python tools/build_notebooks.py >/dev/null && python tools/render_docs.py >/dev/null && ruff check src -q ;; esac"
+          }
+        ]
+      }
+    ]
+  }
+}
