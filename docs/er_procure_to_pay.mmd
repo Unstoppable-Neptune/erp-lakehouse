@@ -1,0 +1,74 @@
+erDiagram
+  dim_vendor {
+    bigint vendor_sk PK
+    int vendor_id "natural key"
+    string vendor_number
+    string vendor_name
+    string vendor_category
+    timestamp valid_from
+    timestamp valid_to
+    boolean is_current
+  }
+  dim_item {
+    bigint item_sk PK
+    int item_id "natural key"
+    string item_number
+    string item_name
+    int item_category_id
+    timestamp valid_from
+    timestamp valid_to
+    boolean is_current
+  }
+  dim_company {
+    bigint company_sk PK
+    int company_id "natural key"
+    string company_code
+    string company_name
+    string functional_currency
+  }
+  dim_warehouse {
+    bigint warehouse_sk PK
+    int warehouse_id "natural key"
+    string warehouse_code
+    string warehouse_name
+    string region
+  }
+  dim_date {
+    int date_sk PK
+    date date
+    int year
+    int month
+  }
+  fct_po_line {
+    bigint po_line_id PK
+    bigint vendor_sk FK
+    bigint item_sk FK
+    bigint company_sk FK
+    bigint warehouse_sk FK
+    decimal ordered_qty
+    decimal unit_price
+    decimal line_amount
+    decimal received_qty
+    date po_date
+    date need_by_date
+  }
+  dim_vendor ||--o{ fct_po_line : "vendor_sk"
+  dim_item ||--o{ fct_po_line : "item_sk"
+  dim_company ||--o{ fct_po_line : "company_sk"
+  dim_warehouse ||--o{ fct_po_line : "warehouse_sk"
+  dim_date ||--o{ fct_po_line : "po_date = date"
+  fct_ap_open_item_snapshot {
+    bigint ap_invoice_id PK
+    date as_of_date PK
+    bigint vendor_sk FK
+    bigint company_sk FK
+    decimal invoice_amount
+    decimal applied_amount
+    decimal open_amount
+    int days_past_due
+    date invoice_date
+    date due_date
+  }
+  dim_vendor ||--o{ fct_ap_open_item_snapshot : "vendor_sk"
+  dim_company ||--o{ fct_ap_open_item_snapshot : "company_sk"
+  dim_date ||--o{ fct_ap_open_item_snapshot : "as_of_date = date"

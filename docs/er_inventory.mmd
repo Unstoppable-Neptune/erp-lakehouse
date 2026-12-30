@@ -1,0 +1,45 @@
+erDiagram
+  dim_item {
+    bigint item_sk PK
+    int item_id "natural key"
+    string item_number
+    string item_name
+    int item_category_id
+    timestamp valid_from
+    timestamp valid_to
+    boolean is_current
+  }
+  dim_warehouse {
+    bigint warehouse_sk PK
+    int warehouse_id "natural key"
+    string warehouse_code
+    string warehouse_name
+    string region
+  }
+  dim_company {
+    bigint company_sk PK
+    int company_id "natural key"
+    string company_code
+    string company_name
+    string functional_currency
+  }
+  dim_date {
+    int date_sk PK
+    date date
+    int year
+    int month
+  }
+  fct_inventory_movement {
+    bigint inv_txn_id PK
+    bigint item_sk FK
+    bigint warehouse_sk FK
+    bigint company_sk FK
+    decimal signed_qty
+    decimal unit_cost
+    decimal movement_value
+    date txn_day
+  }
+  dim_item ||--o{ fct_inventory_movement : "item_sk"
+  dim_warehouse ||--o{ fct_inventory_movement : "warehouse_sk"
+  dim_company ||--o{ fct_inventory_movement : "company_sk"
+  dim_date ||--o{ fct_inventory_movement : "txn_day = date"

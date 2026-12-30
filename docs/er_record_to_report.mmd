@@ -1,0 +1,88 @@
+erDiagram
+  dim_account {
+    bigint account_sk PK
+    int account_id "natural key"
+    string account_code
+    string account_name
+    string account_type
+  }
+  dim_fiscal_period {
+    bigint fiscal_period_sk PK
+    int period_id "natural key"
+    int fiscal_year
+    int period_num
+    date start_date
+  }
+  dim_company {
+    bigint company_sk PK
+    int company_id "natural key"
+    string company_code
+    string company_name
+    string functional_currency
+  }
+  dim_customer {
+    bigint customer_sk PK
+    int customer_id "natural key"
+    string customer_number
+    string customer_name
+    string customer_group
+    timestamp valid_from
+    timestamp valid_to
+    boolean is_current
+  }
+  dim_vendor {
+    bigint vendor_sk PK
+    int vendor_id "natural key"
+    string vendor_number
+    string vendor_name
+    string vendor_category
+    timestamp valid_from
+    timestamp valid_to
+    boolean is_current
+  }
+  dim_item {
+    bigint item_sk PK
+    int item_id "natural key"
+    string item_number
+    string item_name
+    int item_category_id
+    timestamp valid_from
+    timestamp valid_to
+    boolean is_current
+  }
+  dim_warehouse {
+    bigint warehouse_sk PK
+    int warehouse_id "natural key"
+    string warehouse_code
+    string warehouse_name
+    string region
+  }
+  dim_date {
+    int date_sk PK
+    date date
+    int year
+    int month
+  }
+  fct_gl_journal_line {
+    bigint journal_line_id PK
+    bigint account_sk FK
+    bigint fiscal_period_sk FK
+    bigint company_sk FK
+    bigint customer_sk FK
+    bigint vendor_sk FK
+    bigint item_sk FK
+    bigint warehouse_sk FK
+    decimal debit
+    decimal credit
+    decimal net_amount
+    decimal pnl_amount
+    date journal_date
+  }
+  dim_account ||--o{ fct_gl_journal_line : "account_sk"
+  dim_fiscal_period ||--o{ fct_gl_journal_line : "fiscal_period_sk"
+  dim_company ||--o{ fct_gl_journal_line : "company_sk"
+  dim_customer ||--o{ fct_gl_journal_line : "customer_sk"
+  dim_vendor ||--o{ fct_gl_journal_line : "vendor_sk"
+  dim_item ||--o{ fct_gl_journal_line : "item_sk"
+  dim_warehouse ||--o{ fct_gl_journal_line : "warehouse_sk"
+  dim_date ||--o{ fct_gl_journal_line : "journal_date = date"
