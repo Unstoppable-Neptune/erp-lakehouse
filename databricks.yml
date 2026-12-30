@@ -1,0 +1,79 @@
+# Declarative Automation Bundle (formerly Databricks Asset Bundle): deploy with
+#   databricks bundle validate && databricks bundle deploy -t dev
+# Schedules mirror conf/source_registry.yaml tiers. All jobs serverless; schedules start PAUSED in dev.
+#
+# TWO implementations of the same lakehouse live in this bundle:
+#   erp_sdp_*  (resources/)  DECLARATIVE: Lakeflow Spark Declarative Pipelines. The default going forward.
+#   erp_*      (below)       IMPERATIVE notebooks 02-05: watermark + MERGE. Kept for the DuckDB/Redshift loaders
+#                            and as a fallback; do not schedule both against the same erp_* schemas.
+bundle:
+  name: erp-lakehouse
+
+include:
+  - resources/*.yml     # Lakeflow Spark Declarative Pipelines (erp_sdp_*) and the jobs that trigger them
+
+variables:
+  catalog:
+    default: erp-demo
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    mode: production
+
+resources:
+  jobs:
+    erp_bronze_high:
+      name: erp_bronze_high
+      max_concurrent_runs: 1            # watermark safety: one run per tier at a time
+      performance_target: PERFORMANCE_OPTIMIZED
+      schedule: {quartz_cron_expression: "0 0/15 * * * ?", timezone_id: "Asia/Kolkata", pause_status: PAUSED}
+      parameters:
+        - {name: tier, default: high}
+        - {name: full_refresh, default: "false"}
+        - {name: reconcile_deletes, default: "false"}
+      tasks:
+        - task_key: bronze_high
+          notebook_task: {notebook_path: ./notebooks/03_bronze_tiered_ingestion.ipynb}
+
+    erp_bronze_moderate:
+      name: erp_bronze_moderate
+      max_concurrent_runs: 1
+      performance_target: STANDARD
+      schedule: {quartz_cron_expression: "0 5 * * * ?", timezone_id: "Asia/Kolkata", pause_status: PAUSED}
+      parameters:
+        - {name: tier, default: moderate}
+        - {name: full_refresh, default: "false"}
+        - {name: reconcile_deletes, default: "false"}
+      tasks:
+        - task_key: bronze_moderate
+          notebook_task: {notebook_path: ./notebooks/03_bronze_tiered_ingestion.ipynb}
+
+    erp_bronze_low:
+      name: erp_bronze_low
+      max_concurrent_runs: 1
+      performance_target: STANDARD
+      schedule: {quartz_cron_expression: "0 30 1 * * ?", timezone_id: "Asia/Kolkata", pause_status: PAUSED}
+      parameters:
+        - {name: tier, default: low}
+        - {name: full_refresh, default: "false"}
+        - {name: reconcile_deletes, default: "false"}
+      tasks:
+        - task_key: gl_full_load_notebook_02     # existing GL notebook keeps running until 03 replaces it
+          notebook_task: {notebook_path: ./notebooks/02_elt_gl_journals_to_delta.ipynb}
+        - task_key: bronze_low
+          notebook_task: {notebook_path: ./notebooks/03_bronze_tiered_ingestion.ipynb}
+
+    erp_silver_dw:
+      name: erp_silver_dw
+      max_concurrent_runs: 1
+      performance_target: STANDARD
+      schedule: {quartz_cron_expression: "0 20 * * * ?", timezone_id: "Asia/Kolkata", pause_status: PAUSED}
+      tasks:
+        - task_key: silver
+          notebook_task: {notebook_path: ./notebooks/04_silver_data_products.ipynb}
+        - task_key: dw
+          depends_on: [{task_key: silver}]
+          notebook_task: {notebook_path: ./notebooks/05_dw_dimensional_model.ipynb}
