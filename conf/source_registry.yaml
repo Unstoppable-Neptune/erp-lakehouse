@@ -1,0 +1,293 @@
+# =====================================================================================================
+# ERP source registry: ONE entry per source table. Everything downstream (bronze ingestion, DQ, silver,
+# DW staging, pytest QC, the AI agents' context) is driven from this file and validated by
+# src/erp_lakehouse/contracts.py (Pydantic). Adding a table = adding an entry here; no code change.
+#
+# ASSUMPTION (confirm): only the 4 GL tables come from notebook 02. The other tables are a conventional
+# ERP layout inferred from journal_line's customer_id / vendor_id / item_id / warehouse_id and
+# journal_header.source_module (AR, AP, INV, ...). Column names follow common ERP conventions; rename
+# them here to match your source. Every transactional table is assumed to carry an `updated_at`
+# audit column (Oracle EBS LAST_UPDATE_DATE, SAP AEDAT/CHANGED_ON, D365 ModifiedDateTime).
+#
+# tier       : high | moderate | low   (volume x velocity, decides load mode, schedule and compute)
+# cluster_by : liquid clustering keys = the JOIN key a table is matched on downstream (headers by their PK,
+#              lines by the parent key), so MERGE and dynamic file pruning touch few files on both sides.
+#              Default when omitted: the primary key. (See dw_model.Physical for the DW-side equivalents.)
+# load_mode  : full_snapshot          small/medium tables: read all, hash-diff MERGE, delete missing keys
+#              incremental_watermark  mutable transactions: read updated_at > watermark - lookback, MERGE
+#              append_only            immutable events: read id > watermark, insert-only MERGE (idempotent)
+#              cdc_files              CDC files landed on S3 by DMS / Lakeflow Connect: Auto Loader + MERGE
+# =====================================================================================================
+
+defaults:
+  lookback_minutes: 120          # re-read this much before the watermark: catches late-committing txns
+  max_delete_pct: 0.10           # full_snapshot refuses to delete more than 10% of a table in one run
+  delete_reconcile: weekly       # incremental tables: weekly key-only extract finds hard deletes
+
+tiers:
+  high:     {schedule: "*/15 * * * *", max_parallel_tables: 4, jdbc_partitions: 16, compute: "jobs serverless PERFORMANCE_OPTIMIZED"}
+  moderate: {schedule: "0 * * * *",    max_parallel_tables: 6, jdbc_partitions: 8,  compute: "jobs serverless STANDARD"}
+  low:      {schedule: "30 1 * * *",   max_parallel_tables: 8, jdbc_partitions: 1,  compute: "jobs serverless STANDARD"}
+
+data_products:
+  record_to_report:
+    description: "GL actuals, trial balance, P&L, balance sheet, budget vs actual"
+    owner: finance-controllership
+  order_to_cash:
+    description: "Orders, shipments, invoices, receipts: revenue, DSO, AR aging, OTIF"
+    owner: finance-ar / sales-ops
+  procure_to_pay:
+    description: "POs, receipts, supplier invoices, payments: spend, DPO, 3-way match, AP aging"
+    owner: finance-ap / procurement
+  inventory:
+    description: "Movements and daily on-hand: valuation, turns, DIO, stock-outs"
+    owner: supply-chain
+  working_capital:
+    description: "Cross-product: DSO + DIO - DPO = cash conversion cycle"
+    owner: treasury / CFO office
+
+tables:
+  # ------------------------------------------------------------------ LOW: master and reference data
+  company:
+    tier: low
+    load_mode: full_snapshot
+    pk: [company_id]
+    columns: "company_id INT, company_code STRING, company_name STRING, functional_currency STRING, country STRING, is_active BOOLEAN, updated_at TIMESTAMP"
+    data_products: [record_to_report, order_to_cash, procure_to_pay, inventory]
+    scd: 1
+  cost_center:
+    tier: low
+    load_mode: full_snapshot
+    pk: [cost_center_id]
+    columns: "cost_center_id INT, company_id INT, cost_center_code STRING, cost_center_name STRING, parent_cost_center_id INT, manager STRING, is_active BOOLEAN, updated_at TIMESTAMP"
+    data_products: [record_to_report]
+    scd: 2
+  chart_of_accounts:
+    tier: low
+    load_mode: full_snapshot
+    pk: [account_id]
+    columns: "account_id INT, company_id INT, account_code STRING, account_name STRING, account_type STRING, account_subtype STRING, normal_balance STRING, parent_account_id INT, is_posting BOOLEAN, is_control BOOLEAN, subledger_type STRING, is_active BOOLEAN"
+    data_products: [record_to_report]
+    scd: 2
+  fiscal_period:
+    tier: low
+    load_mode: full_snapshot
+    pk: [period_id]
+    columns: "period_id INT, company_id INT, fiscal_year INT, period_num INT, start_date DATE, end_date DATE, status STRING"
+    data_products: [record_to_report]
+    scd: 1
+  currency:
+    tier: low
+    load_mode: full_snapshot
+    pk: [currency_code]
+    columns: "currency_code STRING, currency_name STRING, decimals INT"
+    data_products: [record_to_report]
+    scd: 1
+  exchange_rate:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [from_currency, to_currency, rate_date, rate_type]
+    columns: "from_currency STRING, to_currency STRING, rate_date DATE, rate_type STRING, rate DECIMAL(18,8), updated_at TIMESTAMP"
+    watermark_column: updated_at
+    data_products: [record_to_report, order_to_cash, procure_to_pay]
+  customer:
+    tier: low
+    load_mode: full_snapshot
+    pk: [customer_id]
+    columns: "customer_id INT, customer_number STRING, customer_name STRING, customer_group STRING, segment STRING, country STRING, region STRING, credit_limit DECIMAL(18,2), payment_terms_id INT, sales_rep STRING, is_active BOOLEAN, updated_at TIMESTAMP"
+    data_products: [order_to_cash]
+    scd: 2
+  vendor:
+    tier: low
+    load_mode: full_snapshot
+    pk: [vendor_id]
+    columns: "vendor_id INT, vendor_number STRING, vendor_name STRING, vendor_category STRING, country STRING, payment_terms_id INT, is_1099 BOOLEAN, is_active BOOLEAN, updated_at TIMESTAMP"
+    data_products: [procure_to_pay]
+    scd: 2
+  item:
+    tier: low
+    load_mode: full_snapshot
+    pk: [item_id]
+    columns: "item_id INT, item_number STRING, item_name STRING, item_category_id INT, uom STRING, item_type STRING, standard_cost DECIMAL(18,4), list_price DECIMAL(18,4), is_active BOOLEAN, updated_at TIMESTAMP"
+    data_products: [order_to_cash, procure_to_pay, inventory]
+    scd: 2
+  item_category:
+    tier: low
+    load_mode: full_snapshot
+    pk: [item_category_id]
+    columns: "item_category_id INT, category_code STRING, category_name STRING, parent_category_id INT"
+    data_products: [inventory]
+    scd: 1
+  warehouse:
+    tier: low
+    load_mode: full_snapshot
+    pk: [warehouse_id]
+    columns: "warehouse_id INT, company_id INT, warehouse_code STRING, warehouse_name STRING, region STRING, is_active BOOLEAN"
+    data_products: [inventory, order_to_cash, procure_to_pay]
+    scd: 1
+  payment_terms:
+    tier: low
+    load_mode: full_snapshot
+    pk: [payment_terms_id]
+    columns: "payment_terms_id INT, terms_code STRING, net_days INT, discount_days INT, discount_pct DECIMAL(9,4)"
+    data_products: [order_to_cash, procure_to_pay]
+    scd: 1
+  budget_line:
+    tier: low
+    load_mode: full_snapshot
+    pk: [budget_line_id]
+    columns: "budget_line_id BIGINT, budget_version STRING, company_id INT, period_id INT, account_id INT, cost_center_id INT, amount DECIMAL(18,2), updated_at TIMESTAMP"
+    data_products: [record_to_report]
+
+  # ------------------------------------------------------------------ HIGH / MODERATE: Record to Report
+  journal_header:
+    tier: high
+    load_mode: incremental_watermark
+    pk: [journal_id]
+    columns: "journal_id BIGINT, journal_number STRING, company_id INT, journal_date DATE, period_id INT, source_module STRING, source_doc_type STRING, source_doc_number STRING, description STRING, status STRING, currency STRING, posted_at TIMESTAMP, created_by STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    jdbc_partitioning: {mode: predicates, date_column: journal_date, months_per_slice: 3}
+    cluster_by: [journal_id]
+    data_products: [record_to_report]
+  journal_line:
+    tier: high
+    load_mode: incremental_watermark
+    pk: [journal_line_id]
+    columns: "journal_line_id BIGINT, journal_id BIGINT, line_num INT, account_id INT, cost_center_id INT, debit DECIMAL(18,2), credit DECIMAL(18,2), line_description STRING, customer_id INT, vendor_id INT, item_id INT, warehouse_id INT, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    jdbc_partitioning: {mode: range, column: journal_line_id}
+    cluster_by: [journal_id]
+    data_products: [record_to_report]
+
+  # ------------------------------------------------------------------ Order to Cash
+  sales_order_header:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [sales_order_id]
+    columns: "sales_order_id BIGINT, order_number STRING, company_id INT, customer_id INT, order_date DATE, requested_date DATE, currency STRING, status STRING, sales_channel STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [sales_order_id]       # join key with sales_order_line (both sides clustered on it)
+    data_products: [order_to_cash]
+  sales_order_line:
+    tier: high
+    load_mode: incremental_watermark
+    pk: [sales_order_line_id]
+    columns: "sales_order_line_id BIGINT, sales_order_id BIGINT, line_num INT, item_id INT, warehouse_id INT, quantity DECIMAL(18,4), unit_price DECIMAL(18,4), discount_amount DECIMAL(18,2), line_amount DECIMAL(18,2), promised_date DATE, status STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    jdbc_partitioning: {mode: range, column: sales_order_line_id}
+    cluster_by: [sales_order_id]
+    data_products: [order_to_cash]
+  shipment_line:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [shipment_line_id]
+    columns: "shipment_line_id BIGINT, shipment_id BIGINT, sales_order_line_id BIGINT, item_id INT, warehouse_id INT, shipped_qty DECIMAL(18,4), ship_date DATE, carrier STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [sales_order_line_id]
+    data_products: [order_to_cash, inventory]
+  ar_invoice_header:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [ar_invoice_id]
+    columns: "ar_invoice_id BIGINT, invoice_number STRING, company_id INT, customer_id INT, invoice_date DATE, due_date DATE, currency STRING, invoice_type STRING, status STRING, journal_id BIGINT, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [ar_invoice_id]        # join key with ar_invoice_line / ar_receipt_application
+    data_products: [order_to_cash, working_capital]
+  ar_invoice_line:
+    tier: high
+    load_mode: incremental_watermark
+    pk: [ar_invoice_line_id]
+    columns: "ar_invoice_line_id BIGINT, ar_invoice_id BIGINT, line_num INT, sales_order_line_id BIGINT, item_id INT, quantity DECIMAL(18,4), unit_price DECIMAL(18,4), line_amount DECIMAL(18,2), tax_amount DECIMAL(18,2), revenue_account_id INT, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    jdbc_partitioning: {mode: range, column: ar_invoice_line_id}
+    cluster_by: [ar_invoice_id]
+    data_products: [order_to_cash]
+  ar_receipt:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [ar_receipt_id]
+    columns: "ar_receipt_id BIGINT, receipt_number STRING, company_id INT, customer_id INT, receipt_date DATE, amount DECIMAL(18,2), currency STRING, method STRING, status STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    data_products: [order_to_cash, working_capital]
+  ar_receipt_application:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [ar_application_id]
+    columns: "ar_application_id BIGINT, ar_receipt_id BIGINT, ar_invoice_id BIGINT, applied_amount DECIMAL(18,2), applied_date DATE, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [ar_invoice_id]
+    data_products: [order_to_cash, working_capital]
+
+  # ------------------------------------------------------------------ Procure to Pay
+  purchase_order_header:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [po_id]
+    columns: "po_id BIGINT, po_number STRING, company_id INT, vendor_id INT, po_date DATE, currency STRING, status STRING, buyer STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    data_products: [procure_to_pay]
+  purchase_order_line:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [po_line_id]
+    columns: "po_line_id BIGINT, po_id BIGINT, line_num INT, item_id INT, warehouse_id INT, ordered_qty DECIMAL(18,4), unit_price DECIMAL(18,4), line_amount DECIMAL(18,2), need_by_date DATE, status STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [po_id]
+    data_products: [procure_to_pay]
+  goods_receipt_line:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [receipt_line_id]
+    columns: "receipt_line_id BIGINT, receipt_id BIGINT, po_line_id BIGINT, item_id INT, warehouse_id INT, received_qty DECIMAL(18,4), receipt_date DATE, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [po_line_id]
+    data_products: [procure_to_pay, inventory]
+  ap_invoice_header:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [ap_invoice_id]
+    columns: "ap_invoice_id BIGINT, invoice_number STRING, company_id INT, vendor_id INT, invoice_date DATE, due_date DATE, currency STRING, status STRING, journal_id BIGINT, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    data_products: [procure_to_pay, working_capital]
+  ap_invoice_line:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [ap_invoice_line_id]
+    columns: "ap_invoice_line_id BIGINT, ap_invoice_id BIGINT, line_num INT, po_line_id BIGINT, item_id INT, quantity DECIMAL(18,4), unit_price DECIMAL(18,4), line_amount DECIMAL(18,2), expense_account_id INT, cost_center_id INT, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [ap_invoice_id]
+    data_products: [procure_to_pay]
+  ap_payment:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [ap_payment_id]
+    columns: "ap_payment_id BIGINT, payment_number STRING, company_id INT, vendor_id INT, payment_date DATE, amount DECIMAL(18,2), currency STRING, method STRING, status STRING, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    data_products: [procure_to_pay, working_capital]
+  ap_payment_application:
+    tier: moderate
+    load_mode: incremental_watermark
+    pk: [ap_application_id]
+    columns: "ap_application_id BIGINT, ap_payment_id BIGINT, ap_invoice_id BIGINT, applied_amount DECIMAL(18,2), applied_date DATE, updated_at TIMESTAMP"
+    watermark_column: updated_at
+    cluster_by: [ap_invoice_id]
+    data_products: [procure_to_pay, working_capital]
+
+  # ------------------------------------------------------------------ Inventory
+  inventory_transaction:
+    tier: high
+    load_mode: append_only            # stock movements are immutable; corrections are new reversing rows
+    pk: [inv_txn_id]
+    columns: "inv_txn_id BIGINT, company_id INT, item_id INT, warehouse_id INT, txn_type STRING, txn_date TIMESTAMP, quantity DECIMAL(18,4), unit_cost DECIMAL(18,4), source_doc_type STRING, source_doc_id BIGINT, journal_id BIGINT"
+    watermark_column: inv_txn_id      # monotonic id: append-only needs no lookback
+    jdbc_partitioning: {mode: range, column: inv_txn_id}
+    cluster_by: [txn_date, item_id]
+    data_products: [inventory, working_capital]
+  inventory_onhand_snapshot:
+    tier: moderate
+    load_mode: append_only
+    pk: [snapshot_date, item_id, warehouse_id]
+    columns: "snapshot_date DATE, item_id INT, warehouse_id INT, onhand_qty DECIMAL(18,4), unit_cost DECIMAL(18,4), onhand_value DECIMAL(18,2)"
+    watermark_column: snapshot_date
+    cluster_by: [snapshot_date, item_id]
+    data_products: [inventory, working_capital]
