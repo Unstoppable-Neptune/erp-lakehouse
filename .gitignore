@@ -1,0 +1,8 @@
+__pycache__/
+*.duckdb
+*.duckdb.wal
+.env
+.venv/
+spark-warehouse/
+metastore_db/
+site/index.html
