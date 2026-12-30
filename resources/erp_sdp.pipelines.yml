@@ -1,0 +1,92 @@
+# Lakeflow Spark Declarative Pipelines for erp_lakehouse (serverless, triggered, Unity Catalog).
+#
+#   erp_sdp_bronze_{high,moderate,low}  bronze tables of one tier (+ erp_dw.<dim>_history for master data)
+#   erp_sdp_silver_dw                   silver data products, dimensions, facts, marts, DQ checks
+#
+# A dataset belongs to exactly one pipeline, so the tiers are separate pipelines over the SAME source file:
+# each gets its own cadence (resources/erp_sdp.jobs.yml) and the silver/DW pipeline reads their tables.
+# Tables are UC managed tables: to keep the data on s3://your-lakehouse-bucket/erp_delta_lake, give the schemas
+# a MANAGED LOCATION there (CREATE SCHEMA ... MANAGED LOCATION 's3://.../erp_bronze').
+variables:
+  sdp_catalog:
+    description: Catalog the declarative pipelines publish to
+    default: erp-demo
+  source_mode:
+    description: uc_cdf (source tables have Change Data Feed on) | uc_snapshot | jdbc
+    default: uc_cdf
+resources:
+  pipelines:
+    erp_sdp_bronze_high:
+      catalog: ${var.sdp_catalog}
+      schema: erp_bronze
+      serverless: true
+      continuous: false
+      channel: CURRENT
+      root_path: ../pipelines
+      libraries:
+      - glob:
+          include: ../pipelines/transformations/bronze/**
+      environment:
+        dependencies:
+        - --editable ${workspace.file_path}
+      name: erp_sdp_bronze_high
+      configuration:
+        erp.registry_path: ${workspace.file_path}/conf/source_registry.yaml
+        erp.tier: high
+        erp.source_mode: ${var.source_mode}
+        erp.source_schema: erp-demo.erp_src
+    erp_sdp_bronze_moderate:
+      catalog: ${var.sdp_catalog}
+      schema: erp_bronze
+      serverless: true
+      continuous: false
+      channel: CURRENT
+      root_path: ../pipelines
+      libraries:
+      - glob:
+          include: ../pipelines/transformations/bronze/**
+      environment:
+        dependencies:
+        - --editable ${workspace.file_path}
+      name: erp_sdp_bronze_moderate
+      configuration:
+        erp.registry_path: ${workspace.file_path}/conf/source_registry.yaml
+        erp.tier: moderate
+        erp.source_mode: ${var.source_mode}
+        erp.source_schema: erp-demo.erp_src
+    erp_sdp_bronze_low:
+      catalog: ${var.sdp_catalog}
+      schema: erp_bronze
+      serverless: true
+      continuous: false
+      channel: CURRENT
+      root_path: ../pipelines
+      libraries:
+      - glob:
+          include: ../pipelines/transformations/bronze/**
+      environment:
+        dependencies:
+        - --editable ${workspace.file_path}
+      name: erp_sdp_bronze_low
+      configuration:
+        erp.registry_path: ${workspace.file_path}/conf/source_registry.yaml
+        erp.tier: low
+        erp.source_mode: ${var.source_mode}
+        erp.source_schema: erp-demo.erp_src
+    erp_sdp_silver_dw:
+      name: erp_sdp_silver_dw
+      catalog: ${var.sdp_catalog}
+      schema: erp_silver
+      serverless: true
+      continuous: false
+      channel: CURRENT
+      root_path: ../pipelines
+      libraries:
+      - glob:
+          include: ../pipelines/transformations/dw/**
+      environment:
+        dependencies:
+        - --editable ${workspace.file_path}
+      configuration:
+        erp.registry_path: ${workspace.file_path}/conf/source_registry.yaml
+        erp.as_of_date: ''

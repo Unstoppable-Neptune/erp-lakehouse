@@ -1,0 +1,33 @@
+# Schedules for the declarative pipelines (same cadence as the registry tiers). Schedules start PAUSED.
+# max_concurrent_runs 1: a pipeline runs one update at a time anyway; this keeps triggers from queueing up.
+resources:
+  jobs:
+    erp_sdp_high:
+      name: erp_sdp_high
+      max_concurrent_runs: 1
+      schedule: {quartz_cron_expression: "0 0/15 * * * ?", timezone_id: "Asia/Kolkata", pause_status: PAUSED}
+      tasks:
+        - task_key: bronze_high
+          pipeline_task: {pipeline_id: "${resources.pipelines.erp_sdp_bronze_high.id}"}
+
+    erp_sdp_hourly:
+      name: erp_sdp_hourly
+      max_concurrent_runs: 1
+      schedule: {quartz_cron_expression: "0 5 * * * ?", timezone_id: "Asia/Kolkata", pause_status: PAUSED}
+      tasks:
+        - task_key: bronze_moderate
+          pipeline_task: {pipeline_id: "${resources.pipelines.erp_sdp_bronze_moderate.id}"}
+        - task_key: silver_dw          # incremental MV refresh picks up whatever high + moderate committed
+          depends_on: [{task_key: bronze_moderate}]
+          pipeline_task: {pipeline_id: "${resources.pipelines.erp_sdp_silver_dw.id}"}
+
+    erp_sdp_daily:
+      name: erp_sdp_daily
+      max_concurrent_runs: 1
+      schedule: {quartz_cron_expression: "0 30 1 * * ?", timezone_id: "Asia/Kolkata", pause_status: PAUSED}
+      tasks:
+        - task_key: bronze_low         # masters + dimension histories
+          pipeline_task: {pipeline_id: "${resources.pipelines.erp_sdp_bronze_low.id}"}
+        - task_key: silver_dw          # daily open-item snapshot date + dims refreshed after masters
+          depends_on: [{task_key: bronze_low}]
+          pipeline_task: {pipeline_id: "${resources.pipelines.erp_sdp_silver_dw.id}"}
