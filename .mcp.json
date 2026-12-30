@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "databricks-sql": {
+      "type": "http",
+      "url": "https://${DATABRICKS_HOST}/api/2.0/mcp/sql",
+      "headers": {"Authorization": "Bearer ${DATABRICKS_TOKEN}"}
+    },
+    "databricks-uc-functions": {
+      "type": "http",
+      "url": "https://${DATABRICKS_HOST}/api/2.0/mcp/functions/erp-demo/erp_ops",
+      "headers": {"Authorization": "Bearer ${DATABRICKS_TOKEN}"}
+    },
+    "aws-api": {
+      "command": "uvx",
+      "args": ["awslabs.aws-api-mcp-server@latest"],
+      "env": {"AWS_REGION": "us-east-1", "READ_OPERATIONS_ONLY": "true"}
+    }
+  }
+}
